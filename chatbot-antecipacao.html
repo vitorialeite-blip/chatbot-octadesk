@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Fluxo de Análise de Antecipação - Chatbot Simulado</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    background: #f5f7fa;
+    margin: 0; padding: 0;
+    display: flex; justify-content: center; align-items: center;
+    height: 100vh;
+  }
+  #chat-container {
+    background: white;
+    width: 360px;
+    height: 600px;
+    box-shadow: 0 0 15px rgba(0,0,0,0.15);
+    border-radius: 8px;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  #messages {
+    flex: 1;
+    padding: 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .message {
+    max-width: 80%;
+    padding: 10px 14px;
+    border-radius: 16px;
+    line-height: 1.4;
+    font-size: 14px;
+  }
+  .bot {
+    background: #e1eaff;
+    align-self: flex-start;
+    color: #003366;
+  }
+  .user {
+    background: #0077cc;
+    color: white;
+    align-self: flex-end;
+  }
+  #input-area {
+    border-top: 1px solid #ccc;
+    padding: 10px;
+    display: flex;
+  }
+  #input-text {
+    flex: 1;
+    padding: 8px 12px;
+    font-size: 14px;
+    border-radius: 20px;
+    border: 1px solid #ccc;
+    outline: none;
+    transition: border-color 0.3s ease;
+  }
+  #input-text:focus {
+    border-color: #0077cc;
+  }
+  #send-btn {
+    margin-left: 8px;
+    background: #0077cc;
+    border: none;
+    border-radius: 20px;
+    color: white;
+    font-weight: bold;
+    padding: 8px 16px;
+    cursor: pointer;
+    transition: background 0.3s ease;
+  }
+  #send-btn:disabled {
+    background: #99c2e6;
+    cursor: not-allowed;
+  }
+  /* Mini bot explicativo */
+  #mini-bot-container {
+    background: #fffbea;
+    border: 1px solid #f2d600;
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 13px;
+    color: #665500;
+    margin-top: 12px;
+    font-family: 'Courier New', Courier, monospace;
+    max-height: 120px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+  }
+  /* Botões adicionais */
+  .option-btn {
+    background: #0077cc;
+    color: white;
+    border: none;
+    border-radius: 16px;
+    padding: 6px 14px;
+    margin-top: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: background 0.3s ease;
+  }
+  .option-btn:hover {
+    background: #005fa3;
+  }
+</style>
+</head>
+<body>
+  <div id="chat-container" role="main" aria-label="Chatbot para análise de antecipação">
+    <div id="messages" aria-live="polite" aria-relevant="additions"></div>
+    <div id="input-area">
+      <input type="text" id="input-text" placeholder="Digite sua mensagem aqui..." aria-label="Campo de entrada de mensagem" autocomplete="off" />
+      <button id="send-btn" disabled>Enviar</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const messagesEl = document.getElementById('messages');
+  const inputText = document.getElementById('input-text');
+  const sendBtn = document.getElementById('send-btn');
+
+  // Estado do fluxo
+  let step = 0;
+  let cpfCnpj = '';
+  let internalData = null; // Guarda dados "internos" da consulta (score, tpv)
+  let resultadoAnalise = '';
+  let clientePodeTentarNovamente = false;
+
+  // Função para adicionar mensagens no chat
+  function addMessage(text, from = 'bot') {
+    const msg = document.createElement('div');
+    msg.classList.add('message', from);
+    msg.textContent = text;
+    messagesEl.appendChild(msg);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Função para adicionar bot mini explicativo no momento da consulta
+  function addMiniBotMessage(text) {
+    const container = document.createElement('div');
+    container.id = 'mini-bot-container';
+    container.textContent = text;
+    messagesEl.appendChild(container);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Validação simples de CPF (11 dígitos) ou CNPJ (14 dígitos)
+  function validarCpfCnpj(valor) {
+    // Remove tudo que não é número
+    const numeros = valor.replace(/\D/g, '');
+
+    if (numeros.length === 11) return validarCPF(numeros);
+    if (numeros.length === 14) return validarCNPJ(numeros);
+    return false;
+  }
+
+  // Validação básica de CPF (não aceita só números iguais)
+  function validarCPF(cpf) {
+    if (!cpf || cpf.length !== 11) return false;
+    if (/^(\d)\1+$/.test(cpf)) return false;
+
+    let soma = 0;
+    let resto;
+
+    for (let i = 1; i <= 9; i++) soma += parseInt(cpf.substring(i-1, i)) * (11 - i);
+    resto = (soma * 10) % 11;
+    if (resto === 10 || resto === 11) resto = 0;
+    if (resto !== parseInt(cpf.substring(9, 10))) return false;
+
+    soma = 0;
+    for (let i = 1; i <= 10; i++) soma += parseInt(cpf.substring(i-1, i)) * (12 - i);
+    resto = (soma * 10) % 11;
+    if (resto === 10 || resto === 11) resto = 0;
+    if (resto !== parseInt(cpf.substring(10, 11))) return false;
+
+    return true;
+  }
+
+  // Validação básica de CNPJ (não aceita só números iguais)
+  function validarCNPJ(cnpj) {
+    if (!cnpj || cnpj.length !== 14) return false;
+    if (/^(\d)\1+$/.test(cnpj)) return false;
+
+    let tamanho = cnpj.length - 2;
+    let numeros = cnpj.substring(0,tamanho);
+    let digitos = cnpj.substring(tamanho);
+    let soma = 0;
+    let pos = tamanho - 7;
+
+    for (let i = tamanho; i >= 1; i--) {
+      soma += numeros.charAt(tamanho - i) * pos--;
+      if (pos < 2) pos = 9;
+    }
+    let resultado = soma % 11 < 2 ? 0 : 11 - soma % 11;
+    if (resultado !== parseInt(digitos.charAt(0))) return false;
+
+    tamanho = tamanho + 1;
+    numeros = cnpj.substring(0,tamanho);
+    soma = 0;
+    pos = tamanho - 7;
+    for (let i = tamanho; i >= 1; i--) {
+      soma += numeros.charAt(tamanho - i) * pos--;
+      if (pos < 2) pos = 9;
+    }
+    resultado = soma % 11 < 2 ? 0 : 11 - soma % 11;
+    if (resultado !== parseInt(digitos.charAt(1))) return false;
+
+    return true;
+  }
+
+  // Simula a consulta à API SERASA (mock)
+  function consultarSerasa(cpfCnpj) {
+    // Vamos gerar valores mock com base no último dígito para variar resultados
+    const numeros = cpfCnpj.replace(/\D/g, '');
+    const ultimoDigito = parseInt(numeros.slice(-1)) || 0;
+
+    // Gera score entre 300 e 800
+    const score = 300 + (ultimoDigito * 50);
+    // Gera TPV entre 5000 e 20000
+    const tpv = 5000 + (ultimoDigito * 3000);
+
+    return { score_cliente: score, tpv_cliente: tpv };
+  }
+
+  // Decide aprovação/reprovação com base nas regras
+  function avaliarAnalise(score, tpv) {
+    if (score >= 700) return { resultado: 'Aprovado automaticamente (Score alto)', aprovado: true };
+    if (score <= 400) return { resultado: 'Reprovado automaticamente (Score baixo)', aprovado: false };
+    if (score >= 401 && score <= 699) {
+      if (tpv >= 10000) return { resultado: 'Aprovado com base no TPV elevado', aprovado: true };
+      else return { resultado: 'Reprovado com base no TPV baixo', aprovado: false };
+    }
+    return { resultado: 'Reprovado por critérios internos', aprovado: false };
+  }
+
+  // Lista checklist para reprovação
+  function checklistReprovacao(score, tpv) {
+    const motivos = [];
+    if (score <= 400) motivos.push('Score muito baixo.');
+    if (score > 400 && score < 700 && tpv < 10000) motivos.push('Volume de operações (TPV) insuficiente.');
+    if (score < 400 && tpv < 10000) motivos.push('Score e TPV abaixo dos critérios mínimos.');
+    return motivos;
+  }
+
+  // Condições para solicitar novamente
+  function condicoesParaNovaSolicitacao() {
+    return [
+      'Melhorar seu score de crédito junto às instituições financeiras.',
+      'Aumentar o volume de operações/recebíveis (TPV).',
+      'Aguardar ao menos 3 meses antes de nova solicitação.',
+      'Manter os pagamentos em dia para melhorar o histórico.'
+    ];
+  }
+
+  // Avança para o próximo passo no fluxo
+  function avancarFluxo(input) {
+    input = input ? input.trim() : '';
+
+    switch(step) {
+      case 0:
+        // Mensagem inicial
+        addMessage('Olá! Vamos analisar sua solicitação de antecipação de recebíveis. Qual seu CPF ou CNPJ?', 'bot');
+        step++;
+        break;
+
+      case 1:
+        // Validar CPF/CNPJ
+        if (!validarCpfCnpj(input)) {
+          addMessage('Por favor, informe um CPF ou CNPJ válido para prosseguirmos.', 'bot');
+          return; // fica no mesmo passo
+        }
+        cpfCnpj = input;
+        addMessage(input, 'user');
+
+        // Mensagem confirmando recebimento e iniciando consulta
+        addMessage('Aguarde um instante, estou consultando as informações para análise...', 'bot');
+
+        // Mostrar mini bot explicativo
+        addMiniBotMessage(
+`Consultando API do SERASA...
+Enviando CPF/CNPJ: ${cpfCnpj}
+Aguardando resposta...
+
+(Os dados de score e TPV são mantidos internos e não serão exibidos ao cliente.)`
+        );
+
+        // Simula delay da consulta
+        setTimeout(() => {
+          internalData = consultarSerasa(cpfCnpj);
+          const avaliacao = avaliarAnalise(internalData.score_cliente, internalData.tpv_cliente);
+          resultadoAnalise = avaliacao.resultado;
+          clientePodeTentarNovamente = !avaliacao.aprovado;
+
+          // Apaga mini bot após consulta e mostra resultado resumido
+          clearMiniBot();
+
+          addMessage(`Resultado da análise: ${resultadoAnalise}`, 'bot');
+
+          if (avaliacao.aprovado) {
+            // Mostra benefícios e próximos passos
+            addMessage('Parabéns! Você está apto a solicitar a antecipação. Veja alguns benefícios:', 'bot');
+            addMessage('• Liberação rápida de recursos\n• Melhora no fluxo de caixa\n• Condições especiais para clientes aprovados', 'bot');
+
+            addMessage('Caso deseje, poderá solicitar uma nova antecipação a qualquer momento.', 'bot');
+
+            step = 3; // pula para encerramento / ofertas
+            showEncerramento();
+          } else {
+            // Se reprovado, mostra checklist e condições
+            addMessage('Infelizmente sua solicitação foi reprovada. Seguem os motivos:', 'bot');
+            const motivos = checklistReprovacao(internalData.score_cliente, internalData.tpv_cliente);
+            motivos.forEach(motivo => addMessage(`- ${motivo}`, 'bot'));
+
+            addMessage('Para solicitar novamente, você pode:', 'bot');
+            condicoesParaNovaSolicitacao().forEach(cond => addMessage(`• ${cond}`, 'bot'));
+
+            addMessage('Se precisar de mais informações ou ajuda, estou à disposição.', 'bot');
+
+            step = 3; // encerra após isso
+            showEncerramento();
+          }
+        }, 3000); // 3 segundos delay simulando consulta
+        step++;
+        break;
+
+      case 2:
+        // Já está tratando dentro do timeout, não faz nada aqui
+        break;
+
+      case 3:
+        // Encerramento: desabilitar input e botão, pois fluxo acabou
+        addMessage('Obrigado pelo contato. Tenha um ótimo dia!', 'bot');
+        inputText.disabled = true;
+        sendBtn.disabled = true;
+        break;
+    }
+  }
+
+  // Limpa o mini bot explicativo
+  function clearMiniBot() {
+    const miniBot = document.getElementById('mini-bot-container');
+    if (miniBot) miniBot.remove();
+  }
+
+  // Mostra mensagem de encerramento (bot ajuda e finaliza)
+  function showEncerramento() {
+    setTimeout(() => {
+      addMessage('Caso precise de mais informações, estou aqui para ajudar!', 'bot');
+      addMessage('Obrigado por utilizar nosso atendimento.', 'bot');
+      inputText.placeholder = 'Conversa encerrada.';
+      inputText.disabled = true;
+      sendBtn.disabled = true;
+    }, 500);
+  }
+
+  // Inicializa o chat com a mensagem inicial
+  function iniciarChat() {
+    addMessage('Bem-vindo ao atendimento de antecipação de recebíveis.', 'bot');
+    setTimeout(() => {
+      avancarFluxo();
+    }, 1200);
+  }
+
+  // Eventos input e botão
+  inputText.addEventListener('input', () => {
+    sendBtn.disabled = inputText.value.trim().length === 0;
+  });
+
+  sendBtn.addEventListener('click', () => {
+    const texto = inputText.value.trim();
+    if (!texto) return;
+    inputText.value = '';
+    sendBtn.disabled = true;
+    avancarFluxo(texto);
+  });
+
+  inputText.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !sendBtn.disabled) {
+      sendBtn.click();
+    }
+  });
+
+  iniciarChat();
+})();
+</script>
+
+</body>
+</html>
